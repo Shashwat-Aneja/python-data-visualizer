@@ -7,7 +7,7 @@ import gzip
 import bz2
 import lzma
 import io
-from numbers import Number
+from numbers import Number, Real
 import csv
 import argparse
 import json
@@ -308,8 +308,11 @@ def _aliases_source(destination, source):
     return False
 
 
-def visualize_data(csv_file, column=None, output_dir=None, max_points=1000, x_column=None, histogram=False, summary_output=None, delimiter=",", sort_x=False, log_y=False, chart_kind="both", parse_x_dates=False, summary_stats=False, max_rows=None, aggregate_x=None, data_output=None, encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None):
+def visualize_data(csv_file, column=None, output_dir=None, max_points=1000, x_column=None, histogram=False, summary_output=None, delimiter=",", sort_x=False, log_y=False, chart_kind="both", parse_x_dates=False, summary_stats=False, max_rows=None, aggregate_x=None, data_output=None, encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, reference_y=None):
     owned_figures = []
+    if reference_y is not None and (isinstance(reference_y, (bool, np.bool_)) or not isinstance(reference_y, Real) or not np.isfinite(reference_y) or chart_kind == "histogram" or (log_y and reference_y <= 0)):
+        print("Reference Y must be finite, positive for log axes, and used with bar/line charts.")
+        return 1
     try:
         if aggregate_x is not None and (aggregate_x not in ("sum", "mean") or x_column is None or chart_kind == "histogram"):
             raise ValueError("aggregate_x requires an X column, a sum/mean policy and a bar or line chart.")
@@ -426,6 +429,9 @@ def visualize_data(csv_file, column=None, output_dir=None, max_points=1000, x_co
             plt.title(f"Bar Chart of {selected_column}")
             plt.xlabel(x_column or "Index")
             plt.ylabel(selected_column)
+            if reference_y is not None:
+                plt.axhline(float(reference_y), color="red", linestyle="--", label="Reference")
+                plt.legend()
             plt.tight_layout()
             if destination is None:
                 plt.show()
@@ -439,6 +445,9 @@ def visualize_data(csv_file, column=None, output_dir=None, max_points=1000, x_co
             plt.title(f"Line Chart of {selected_column}")
             plt.xlabel(x_column or "Index")
             plt.ylabel(selected_column)
+            if reference_y is not None:
+                plt.axhline(float(reference_y), color="red", linestyle="--", label="Reference")
+                plt.legend()
             plt.tight_layout()
             if destination is None:
                 plt.show()
@@ -460,6 +469,8 @@ def visualize_data(csv_file, column=None, output_dir=None, max_points=1000, x_co
                 plt.close()
         if summary_path is not None:
             payload = {"column": selected_column, "input_rows": len(data), "usable_rows": usable_rows, "dropped_rows": len(data) - usable_rows, "plotted_rows": 0 if chart_kind == "histogram" else len(series), "histogram_rows": usable_rows if histogram else 0}
+            if reference_y is not None:
+                payload["reference_y"] = float(reference_y)
             if aggregate_x is not None:
                 payload.update(aggregation=aggregate_x, aggregated_points=aggregated_points)
             if summary_stats:
@@ -532,6 +543,7 @@ def main(argv=None):
     parser.add_argument("--expect-input-sha256", help="Require the main CSV input to match this SHA-256 of decompressed bytes")
     parser.add_argument("--skip-initial-space", action="store_true", help="Ignore spaces after delimiters consistently in headers and data")
     parser.add_argument("--rename-column", action="append", default=[], metavar="SOURCE=TARGET", help="Map supplier column names to canonical names; repeatable")
+    parser.add_argument("--reference-y", type=float, help="Draw a finite benchmark line on bar/line charts")
     args = parser.parse_args(argv)
     args.column_map = {}
     for specification in args.rename_column:
@@ -569,6 +581,8 @@ def main(argv=None):
         options["skip_initial_space"] = True
     if args.column_map:
         options["column_map"] = args.column_map
+    if args.reference_y is not None:
+        options["reference_y"] = args.reference_y
     if args.max_input_rows is not None:
         options["max_rows"] = args.max_input_rows
     if delimiter != ",":
