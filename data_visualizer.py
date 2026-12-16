@@ -67,7 +67,7 @@ def _snapshot_csv_input(csv_file, max_bytes, encoding):
         try:
             with opener(path, "rb") as source:
                 raw = read_complete(source)
-        except (EOFError, lzma.LZMAError, zlib.error) as exc:
+        except (gzip.BadGzipFile, EOFError, lzma.LZMAError, zlib.error) as exc:
             raise ValueError("CSV input is corrupt or incomplete.") from exc
     else:
         if not all(hasattr(csv_file, name) for name in ("read", "seek", "tell")) or (hasattr(csv_file, "seekable") and not csv_file.seekable()):
@@ -75,7 +75,7 @@ def _snapshot_csv_input(csv_file, max_bytes, encoding):
         position = csv_file.tell()
         try:
             raw = read_complete(csv_file)
-        except (EOFError, lzma.LZMAError, zlib.error) as exc:
+        except (gzip.BadGzipFile, EOFError, lzma.LZMAError, zlib.error) as exc:
             raise ValueError("CSV input is corrupt or incomplete.") from exc
         finally:
             csv_file.seek(position)
@@ -215,12 +215,12 @@ def _detect_csv_encoding(source):
             if not chunk:
                 break
             prefix.extend(chunk)
-    except (EOFError, lzma.LZMAError, zlib.error) as exc:
+    except (gzip.BadGzipFile, EOFError, lzma.LZMAError, zlib.error) as exc:
         raise ValueError("CSV input is corrupt or incomplete during encoding detection.") from exc
     finally:
         try:
             source.seek(position)
-        except (EOFError, lzma.LZMAError, zlib.error) as exc:
+        except (gzip.BadGzipFile, EOFError, lzma.LZMAError, zlib.error) as exc:
             raise ValueError("CSV input is corrupt or incomplete during encoding detection.") from exc
     prefix = bytes(prefix)
     if prefix.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
@@ -232,7 +232,9 @@ def _detect_csv_encoding(source):
     return "utf-8"
 
 
-def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, quotechar=chr(34), decimal=".", strip_headers=False, compression="infer", max_columns=None, expected_columns=None, max_header_chars=None, keep_na_text=False, normalize_headers=False, na_values=None, max_record_chars=None, casefold_headers=False, input_columns=None, thousands=None, max_field_chars=None, escapechar=None, max_records=None, require_record_terminator=False, max_decoded_chars=None, expected_records=None, zip_member=None, required_columns=None, **options):
+def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, quotechar=chr(34), decimal=".", strip_headers=False, compression="infer", max_columns=None, expected_columns=None, max_header_chars=None, keep_na_text=False, normalize_headers=False, na_values=None, max_record_chars=None, casefold_headers=False, input_columns=None, thousands=None, max_field_chars=None, escapechar=None, max_records=None, require_record_terminator=False, max_decoded_chars=None, expected_records=None, zip_member=None, required_columns=None, reject_blank_records=False, **options):
+    if not isinstance(reject_blank_records, bool):
+        raise ValueError("reject_blank_records must be a boolean.")
     if required_columns is not None:
         try:
             required_columns = _validate_expected_columns(required_columns)
@@ -304,7 +306,7 @@ def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", ma
                 options[key] = remapped
     if not isinstance(skip_initial_space, bool):
         raise ValueError("skip_initial_space must be a boolean.")
-    if encoding not in ("utf-8", "utf-8-sig", "cp1252", "latin-1", "utf-16", "utf-16-le", "utf-16-be", "detect"):
+    if encoding not in ("utf-8", "utf-8-sig", "cp1252", "cp932", "latin-1", "utf-16", "utf-16-le", "utf-16-be", "detect"):
         raise ValueError("Unsupported input encoding.")
     if max_rows is not None and (isinstance(max_rows, bool) or not isinstance(max_rows, int) or not 1 <= max_rows <= 10_000_000):
         raise ValueError("max_rows must be an integer from 1 to 10000000.")
@@ -333,7 +335,7 @@ def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", ma
                 raise ValueError("CSV input SHA-256 does not match the expected digest.")
         elif max_bytes is not None:
             csv_file = _snapshot_csv_input(csv_file, max_bytes, encoding)
-        input_headers = _reject_duplicate_headers(csv_file, delimiter, encoding=encoding, skip_initial_space=skip_initial_space, max_rows=max_rows, quotechar=quotechar, max_columns=max_columns, expected_columns=expected_columns, max_header_chars=max_header_chars, max_record_chars=max_record_chars, max_field_chars=max_field_chars, escapechar=escapechar, max_records=max_records, require_record_terminator=require_record_terminator, max_decoded_chars=max_decoded_chars, expected_records=expected_records, required_columns=required_columns)
+        input_headers = _reject_duplicate_headers(csv_file, delimiter, encoding=encoding, skip_initial_space=skip_initial_space, max_rows=max_rows, quotechar=quotechar, max_columns=max_columns, expected_columns=expected_columns, max_header_chars=max_header_chars, max_record_chars=max_record_chars, max_field_chars=max_field_chars, escapechar=escapechar, max_records=max_records, require_record_terminator=require_record_terminator, max_decoded_chars=max_decoded_chars, expected_records=expected_records, required_columns=required_columns, reject_blank_records=reject_blank_records)
         if max_records is not None and input_headers is None:
             raise ValueError("Source record admission requires a local path or seekable stream, not a URL.")
         if max_decoded_chars is not None and input_headers is None:
@@ -348,6 +350,8 @@ def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", ma
             raise ValueError("Record character admission requires a local path or seekable stream, not a URL.")
         if max_header_chars is not None and input_headers is None:
             raise ValueError("Header character admission requires a local path or seekable stream, not a URL.")
+        if reject_blank_records and input_headers is None:
+            raise ValueError("Blank record checks require a local path or seekable stream.")
         if required_columns is not None and input_headers is None:
             raise ValueError("Required columns need a local path or seekable stream.")
         if expected_columns is not None and input_headers is None:
@@ -380,7 +384,10 @@ def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", ma
         # Only known layout-preserving pandas kwargs permit safe early admission.
         # Keep late validation for all other/unknown pandas options.
         if column_map and input_headers is not None and set(options).issubset({"dtype", "converters", "nrows"}):
-            materialized_headers = [name for name in input_headers if input_columns is None or name in input_columns]
+            # Keep source order while avoiding a scan of the entire
+            # projection for each input header.
+            selected = set(input_columns) if input_columns is not None else None
+            materialized_headers = [name for name in input_headers if selected is None or name in selected]
             if set(column_map).difference(materialized_headers):
                 raise ValueError("A mapped source column was not found.")
             mapped_headers = [column_map.get(name, name) for name in materialized_headers]
@@ -388,7 +395,7 @@ def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", ma
                 raise ValueError("Column mapping would create duplicate output columns.")
         try:
             frame = pd.read_csv(csv_file, **({"escapechar": escapechar} if escapechar is not None else {}), **({"thousands": thousands} if thousands is not None else {}), **({"usecols": input_columns} if input_columns is not None else {}), **({"na_values": na_values} if na_values is not None else {}), **({"keep_default_na": False} if keep_na_text else {}), **({"header": 0, "names": input_headers} if strip_headers or normalize_headers or casefold_headers else {}), **({"decimal": decimal} if decimal != "." else {}), **({"quotechar": quotechar} if quotechar != chr(34) else {}), **({"skipinitialspace": True} if skip_initial_space else {}), **({"encoding": encoding} if encoding != "utf-8" else {}), **options, **({"sep": delimiter} if delimiter != "," else {}))
-        except (EOFError, lzma.LZMAError, zlib.error, csv.Error) as exc:
+        except (gzip.BadGzipFile, EOFError, lzma.LZMAError, zlib.error, csv.Error) as exc:
             raise ValueError("CSV input is corrupt or incomplete, or its header exceeds parser limits.") from exc
         frame = _rename_input_columns(frame, column_map)
         if max_rows is not None and len(frame) > max_rows:
@@ -396,7 +403,7 @@ def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", ma
         return frame
 
 
-def _validate_record_width(lines, headers, max_rows, delimiter=",", skip_initial_space=False, quotechar=chr(34), max_record_chars=None, max_field_chars=None, escapechar=None, max_records=None, require_record_terminator=False, expected_records=None):
+def _validate_record_width(lines, headers, max_rows, delimiter=",", skip_initial_space=False, quotechar=chr(34), max_record_chars=None, max_field_chars=None, escapechar=None, max_records=None, require_record_terminator=False, expected_records=None, reject_blank_records=False):
     # Count syntax, not field contents: csv.reader imposes a process-global
     # field-size limit that must continue to apply only to the header.
     state = "start"
@@ -414,6 +421,8 @@ def _validate_record_width(lines, headers, max_rows, delimiter=",", skip_initial
             raise ValueError("CSV data records must end with a record terminator.")
         if terminated or record_chars:
             source_records += 1
+            if reject_blank_records and not nonblank:
+                raise ValueError(f"Blank CSV source record {source_records} is not allowed.")
             if expected_records is not None and source_records > expected_records:
                 raise ValueError("CSV exceeds the expected record count.")
             if max_records is not None and source_records > max_records:
@@ -501,7 +510,7 @@ def _admit_source_headers(headers):
         raise ValueError("CSV column names must be unique; duplicate headers are ambiguous.")
 
 
-def _reject_duplicate_headers(csv_file, delimiter=",", encoding="utf-8", skip_initial_space=False, max_rows=None, quotechar=chr(34), max_columns=None, expected_columns=None, max_header_chars=None, max_record_chars=None, max_field_chars=None, escapechar=None, max_records=None, require_record_terminator=False, max_decoded_chars=None, expected_records=None, required_columns=None):
+def _reject_duplicate_headers(csv_file, delimiter=",", encoding="utf-8", skip_initial_space=False, max_rows=None, quotechar=chr(34), max_columns=None, expected_columns=None, max_header_chars=None, max_record_chars=None, max_field_chars=None, escapechar=None, max_records=None, require_record_terminator=False, max_decoded_chars=None, expected_records=None, required_columns=None, reject_blank_records=False):
     """Inspect original UTF-8 CSV headers without taking ownership of streams."""
     header_admitted = False
     def header_lines(source):
@@ -605,8 +614,8 @@ def _reject_duplicate_headers(csv_file, delimiter=",", encoding="utf-8", skip_in
                 _admit_source_headers(headers)
                 if required_columns is not None and set(required_columns).difference(headers):
                     raise ValueError("CSV header is missing required source columns.")
-                _validate_record_width(lines, headers, max_rows, delimiter, skip_initial_space, quotechar=quotechar, max_record_chars=max_record_chars, max_field_chars=max_field_chars, escapechar=escapechar, max_records=max_records, require_record_terminator=require_record_terminator, expected_records=expected_records)
-        except (EOFError, lzma.LZMAError, zlib.error, csv.Error) as exc:
+                _validate_record_width(lines, headers, max_rows, delimiter, skip_initial_space, quotechar=quotechar, max_record_chars=max_record_chars, max_field_chars=max_field_chars, escapechar=escapechar, max_records=max_records, require_record_terminator=require_record_terminator, expected_records=expected_records, reject_blank_records=reject_blank_records)
+        except (gzip.BadGzipFile, EOFError, lzma.LZMAError, zlib.error, csv.Error) as exc:
             raise ValueError("CSV input is corrupt or incomplete, or its header exceeds parser limits.") from exc
     else:
         if not all(hasattr(csv_file, name) for name in ("read", "seek", "tell")) or (hasattr(csv_file, "seekable") and not csv_file.seekable()):
@@ -626,8 +635,8 @@ def _reject_duplicate_headers(csv_file, delimiter=",", encoding="utf-8", skip_in
             _admit_source_headers(headers)
             if required_columns is not None and set(required_columns).difference(headers):
                 raise ValueError("CSV header is missing required source columns.")
-            _validate_record_width(lines, headers, max_rows, delimiter, skip_initial_space, quotechar=quotechar, max_record_chars=max_record_chars, max_field_chars=max_field_chars, escapechar=escapechar, max_records=max_records, require_record_terminator=require_record_terminator, expected_records=expected_records)
-        except (EOFError, lzma.LZMAError, zlib.error, csv.Error) as exc:
+            _validate_record_width(lines, headers, max_rows, delimiter, skip_initial_space, quotechar=quotechar, max_record_chars=max_record_chars, max_field_chars=max_field_chars, escapechar=escapechar, max_records=max_records, require_record_terminator=require_record_terminator, expected_records=expected_records, reject_blank_records=reject_blank_records)
+        except (gzip.BadGzipFile, EOFError, lzma.LZMAError, zlib.error, csv.Error) as exc:
             raise ValueError("CSV input is corrupt or incomplete, or its header exceeds parser limits.") from exc
         finally:
             if binary:
@@ -709,7 +718,7 @@ def _aliases_source(destination, source):
     return False
 
 
-def visualize_data(csv_file, column=None, output_dir=None, max_points=1000, x_column=None, histogram=False, summary_output=None, delimiter=",", sort_x=False, log_y=False, chart_kind="both", parse_x_dates=False, summary_stats=False, max_rows=None, aggregate_x=None, data_output=None, encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, reference_y=None, quotechar=chr(34), decimal=".", strip_headers=False, compression="infer", max_columns=None, expected_columns=None, max_header_chars=None, keep_na_text=False, normalize_headers=False, na_values=None, max_record_chars=None, casefold_headers=False, input_columns=None, thousands=None, max_field_chars=None, escapechar=None, max_records=None, require_record_terminator=False, max_decoded_chars=None, expected_records=None, zip_member=None, required_columns=None):
+def visualize_data(csv_file, column=None, output_dir=None, max_points=1000, x_column=None, histogram=False, summary_output=None, delimiter=",", sort_x=False, log_y=False, chart_kind="both", parse_x_dates=False, summary_stats=False, max_rows=None, aggregate_x=None, data_output=None, encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, reference_y=None, quotechar=chr(34), decimal=".", strip_headers=False, compression="infer", max_columns=None, expected_columns=None, max_header_chars=None, keep_na_text=False, normalize_headers=False, na_values=None, max_record_chars=None, casefold_headers=False, input_columns=None, thousands=None, max_field_chars=None, escapechar=None, max_records=None, require_record_terminator=False, max_decoded_chars=None, expected_records=None, zip_member=None, required_columns=None, reject_blank_records=False):
     owned_figures = []
     if reference_y is not None and (isinstance(reference_y, (bool, np.bool_)) or not isinstance(reference_y, Real) or not np.isfinite(reference_y) or chart_kind == "histogram" or (log_y and reference_y <= 0)):
         print("Reference Y must be finite, positive for log axes, and used with bar/line charts.")
@@ -730,7 +739,7 @@ def visualize_data(csv_file, column=None, output_dir=None, max_points=1000, x_co
         kinds = ["histogram"] if chart_kind == "histogram" else (["bar", "line"] if chart_kind == "both" else [chart_kind]) + (["histogram"] if histogram else [])
         if not isinstance(log_y, bool):
             raise ValueError("log_y must be a boolean.")
-        data = _read_csv_input(csv_file, delimiter, **({"required_columns": required_columns} if required_columns is not None else {}),  **({"zip_member": zip_member} if zip_member is not None else {}),  **({"expected_records": expected_records} if expected_records is not None else {}),  **({"max_decoded_chars": max_decoded_chars} if max_decoded_chars is not None else {}),  **({"require_record_terminator": require_record_terminator} if require_record_terminator is not False else {}),  **({"max_records": max_records} if max_records is not None else {}),  **({"escapechar": escapechar} if escapechar is not None else {}),  **({"max_field_chars": max_field_chars} if max_field_chars is not None else {}),  **({"thousands": thousands} if thousands is not None else {}),  **({"input_columns": input_columns} if input_columns is not None else {}),  **({"casefold_headers": casefold_headers} if casefold_headers is not False else {}),  **({"max_record_chars": max_record_chars} if max_record_chars is not None else {}),  **({"na_values": na_values} if na_values is not None else {}),  **({"normalize_headers": normalize_headers} if normalize_headers is not False else {}),  **({"keep_na_text": keep_na_text} if keep_na_text is not False else {}),  **({"max_header_chars": max_header_chars} if max_header_chars is not None else {}),  **({"expected_columns": expected_columns} if expected_columns is not None else {}),  **({"max_columns": max_columns} if max_columns is not None else {}),  **({"compression": compression} if compression != "infer" else {}),  **({"strip_headers": strip_headers} if strip_headers is not False else {}), **({"decimal": decimal} if decimal != "." else {}), **({"quotechar": quotechar} if quotechar != chr(34) else {}), **({"column_map": column_map} if column_map is not None else {}), **({"skip_initial_space": skip_initial_space} if skip_initial_space is not False else {}), **({"expected_sha256": expected_sha256} if expected_sha256 is not None else {}), **({"max_bytes": max_bytes} if max_bytes is not None else {}), **({"encoding": encoding} if encoding != "utf-8" else {}), **({"max_rows": max_rows} if max_rows is not None else {}))
+        data = _read_csv_input(csv_file, delimiter, **({"reject_blank_records": reject_blank_records} if reject_blank_records is not False else {}),  **({"required_columns": required_columns} if required_columns is not None else {}),  **({"zip_member": zip_member} if zip_member is not None else {}),  **({"expected_records": expected_records} if expected_records is not None else {}),  **({"max_decoded_chars": max_decoded_chars} if max_decoded_chars is not None else {}),  **({"require_record_terminator": require_record_terminator} if require_record_terminator is not False else {}),  **({"max_records": max_records} if max_records is not None else {}),  **({"escapechar": escapechar} if escapechar is not None else {}),  **({"max_field_chars": max_field_chars} if max_field_chars is not None else {}),  **({"thousands": thousands} if thousands is not None else {}),  **({"input_columns": input_columns} if input_columns is not None else {}),  **({"casefold_headers": casefold_headers} if casefold_headers is not False else {}),  **({"max_record_chars": max_record_chars} if max_record_chars is not None else {}),  **({"na_values": na_values} if na_values is not None else {}),  **({"normalize_headers": normalize_headers} if normalize_headers is not False else {}),  **({"keep_na_text": keep_na_text} if keep_na_text is not False else {}),  **({"max_header_chars": max_header_chars} if max_header_chars is not None else {}),  **({"expected_columns": expected_columns} if expected_columns is not None else {}),  **({"max_columns": max_columns} if max_columns is not None else {}),  **({"compression": compression} if compression != "infer" else {}),  **({"strip_headers": strip_headers} if strip_headers is not False else {}), **({"decimal": decimal} if decimal != "." else {}), **({"quotechar": quotechar} if quotechar != chr(34) else {}), **({"column_map": column_map} if column_map is not None else {}), **({"skip_initial_space": skip_initial_space} if skip_initial_space is not False else {}), **({"expected_sha256": expected_sha256} if expected_sha256 is not None else {}), **({"max_bytes": max_bytes} if max_bytes is not None else {}), **({"encoding": encoding} if encoding != "utf-8" else {}), **({"max_rows": max_rows} if max_rows is not None else {}))
         print(f"Loaded {csv_file} successfully!")
         print("Columns detected:", list(data.columns))
 
@@ -939,7 +948,7 @@ def main(argv=None):
     parser.add_argument("--max-input-rows", type=int, help="Reject CSV files exceeding this raw row budget (1..10000000)")
     parser.add_argument("--aggregate-x", choices=("sum", "mean"), help="Aggregate repeated X labels before point sampling")
     parser.add_argument("--data-output", help="Atomically export the actual chart series as x,value CSV")
-    parser.add_argument("--encoding", choices=("utf-8", "utf-8-sig", "cp1252", "latin-1", "utf-16", "utf-16-le", "utf-16-be", "detect"), default="utf-8", help="Input CSV text encoding; output encoding remains UTF-8")
+    parser.add_argument("--encoding", choices=("utf-8", "utf-8-sig", "cp1252", "cp932", "latin-1", "utf-16", "utf-16-le", "utf-16-be", "detect"), default="utf-8", help="Input CSV text encoding; output encoding remains UTF-8")
     parser.add_argument("--max-input-bytes", type=int, help="Snapshot and bound each decompressed CSV input (1..67108864 bytes)")
     parser.add_argument("--expect-input-sha256", help="Require the main CSV input to match this SHA-256 of decompressed bytes")
     parser.add_argument("--skip-initial-space", action="store_true", help="Ignore spaces after delimiters consistently in headers and data")
@@ -967,6 +976,7 @@ def main(argv=None):
     parser.add_argument("--expected-records", type=int, help="Require exactly this many source body records including blanks")
     parser.add_argument("--zip-member", help="Exact member name within a local ZIP archive")
     parser.add_argument("--require-column", dest="required_columns", action="append", help="Require a raw source header (repeatable, any order)")
+    parser.add_argument("--reject-blank-records", action="store_true", help="Reject blank data records before parsing")
     args = parser.parse_args(argv)
     if args.max_field_chars is not None and not 1 <= args.max_field_chars <= 16777216:
         parser.error("--max-field-chars must be from 1 to 16777216")
@@ -1050,6 +1060,8 @@ def main(argv=None):
         options["zip_member"] = args.zip_member
     if args.required_columns is not None:
         options["required_columns"] = args.required_columns
+    if args.reject_blank_records:
+        options["reject_blank_records"] = args.reject_blank_records
     if args.strip_headers:
         options["strip_headers"] = True
     if args.quotechar != chr(34):
