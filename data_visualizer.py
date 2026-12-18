@@ -571,6 +571,8 @@ def _reject_duplicate_headers(csv_file, delimiter=",", encoding="utf-8", skip_in
                     block = read_block(65536)
                     if not block:
                         return
+            # Keep at most one small batch of individual characters.
+            parts = []
             chars = []
             while True:
                 char = pending or read_char()
@@ -585,6 +587,9 @@ def _reject_duplicate_headers(csv_file, delimiter=",", encoding="utf-8", skip_in
                 if char == "\x00":
                     raise ValueError("CSV headers must not contain NUL characters.")
                 chars.append(char)
+                if len(chars) == 4096:
+                    parts.append("".join(chars))
+                    chars.clear()
                 if char == "\r":
                     following = read_char()
                     if following == "\n":
@@ -595,9 +600,12 @@ def _reject_duplicate_headers(csv_file, delimiter=",", encoding="utf-8", skip_in
                     break
                 if char == "\n":
                     break
-            if not chars:
+            if chars:
+                parts.append("".join(chars))
+            if not parts:
                 return
-            line = "".join(chars)
+            line = "".join(parts)
+            del parts, chars
             if not started and not line.strip(" \t\r\n") and delimiter not in line:
                 continue
             started = True
